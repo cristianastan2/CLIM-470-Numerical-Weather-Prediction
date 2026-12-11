@@ -4,31 +4,10 @@ import numpy as np
 from array import array
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
+import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import MultipleLocator, MaxNLocator
-
-"""ds_u_bin = open(dirin+uDfil,'rb')
-for t in range(ntime):
-    tmp = ds_u_bin.read(recl)
-    tmp1 = array('f',tmp)
-    #tmp2=tmp1[1:-1] #for fortran sequential
-    u_bin[t,:,:]=np.reshape(tmp1,(nlat,nlon))
-del ds_u_bin,tmp,tmp1
-
-ds_v_bin = open(dirin+vDfil,'rb')
-for t in range(ntime):
-    tmp = ds_v_bin.read(recl)
-    tmp1 = array('f',tmp)
-    #tmp2=tmp1[1:-1] #for fortran sequential
-    v_bin[t,:,:]=np.reshape(tmp1,(nlat,nlon))
-del ds_v_bin,tmp,tmp1 """
-
-# calculate time mean
-#z_bin_mean = z_bin.mean(axis=0)
-#u_bin_mean = u_bin.mean(axis=0)
-#v_bin_mean = v_bin.mean(axis=0)
-
-#np.shape(z_bin_mean)
+from scipy.constants import gravitational_constant
 
 def plot_topo(z_bin, grid_cell_size):
     # plot one time
@@ -204,7 +183,7 @@ def plot_grid(z_bin, H, U, V, grid_cell_size, stepname, username, contour_interv
     ax.grid(True, which='major', color='black', alpha=0.4, linestyle='--', linewidth=0.8)
     ax.grid(True, which='minor', color='black', alpha=0.2, linestyle=':', linewidth=0.6)
 
-    fig.savefig(f"./{stepname}_barbs" + str(grid_cell_size) + ".png", bbox_inches="tight")
+    fig.savefig(f"./{username}_plot_" + str(grid_cell_size) + ".png", bbox_inches="tight")
     plt.clf()   # clear current figure
     plt.cla()   # clear current axes
     plt.close(fig)
@@ -213,8 +192,16 @@ def plot_grid(z_bin, H, U, V, grid_cell_size, stepname, username, contour_interv
 import glob   # finds files whose names match a wildcard pattern, like ls MK_Hs_500_*
 import os     # used here to read each file's modification time
 
+def latest_csv_file(prefix):
+    # this def is modeled on latest_file(), but for simpler csv fil
+    pattern = prefix + '*.csv'
+    matches = glob.glob(pattern)
+    if len(matches) == 0:
+        raise FileNotFoundError('No files match ' + pattern)
+    newest = max(matches, key=os.path.getmtime)
+    return newest
 
-def latest_file(prefix, resolution):
+def latest_file(prefix, resolution, type="dat"):
     """
     Return the name of the most recent file named like
         <prefix>_<resolution>_mmdd_hhmm.dat
@@ -222,7 +209,7 @@ def latest_file(prefix, resolution):
     """
     # Build the search pattern.  The * matches any characters,
     # so this matches every timestamp for this resolution.
-    pattern = prefix + '_' + resolution.strip() + '_*.dat'
+    pattern = prefix + '_' + resolution.strip() + '_*.' + type
 
     # glob.glob() returns a list of every matching filename
     # (an empty list if there are none).
@@ -240,8 +227,74 @@ def latest_file(prefix, resolution):
     #   Notice getmtime has no () here: we're passing the function itself
     #   for max() to call on each filename.
     newest = max(matches, key=os.path.getmtime)
-
     return newest
+
+def plot_vars(vars_df, cell_size):
+    fig, ax = plt.subplots(figsize=(14, 6), dpi=150)
+    ax.clear()
+    #fig.subplots_adjust(right=0.80)  # leave room for the 3rd axis
+    ax.set_title("CLIM470 project - vars over timesteps",
+                 fontsize=12, fontweight="bold", pad=24)
+    ax.text(0.5, 1.02, "Gary Greenwood (CLIM470)", transform=ax.transAxes,
+            ha="center", va="bottom", fontsize=10, color="gray")
+
+    # *** add text box to bottom of page
+    fig.subplots_adjust(bottom=0.18)     # plot area now starts 18% up from the bottom
+    fig.text(0.5, 0.03, "TBD",
+             ha="center", va="bottom", fontsize=12, color="gray")
+
+    x = vars_df["elapsed_sec"] / 43200.0    # will use half days as x
+    #ax_co2 = ax_k.twinx()
+    # axes.plot parms: [x], y, [fmt], data=None, **kwargs)
+    ax.plot(x, vars_df["vorticity"],
+            color="red", linewidth=2, label="vorticity")
+    ax.plot(x, vars_df["kenergy"],
+        color="blue", linewidth=2, label="kinetic energy")
+    ax.plot(x, vars_df["windspeed"],
+            color="green", linewidth=2, label="average windspeed")
+
+    # twinx() makes a second y-axis on the right that shares the same x-axis
+    ax2 = ax.twinx()
+    ax2.plot(x, vars_df["geoheight"], color="gray", linewidth=2, label="geoheight")
+    ax2.set_ylabel("geoheight (m)", color="gray")
+    ax2.tick_params(axis="y", colors="gray")
+
+    # Squish the geoheight line into the middle of the plot.
+    # If the data should fill 35% of the axis height (squished by 65%),
+    # the axis has to span (data range) / 0.35, centered on the middle of the data.
+    g = vars_df["geoheight"]
+    mid = (g.min() + g.max()) / 2
+    span = max((g.max() - g.min()) / 0.35, 1.0)   # max(..., 1.0) avoids a zero-height axis if the line is flat
+    ax2.set_ylim(mid - span / 2, mid + span / 2)
+
+    # Each axes keeps its own legend entries, so collect both lists into one legend
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, loc="upper left")
+    ax.tick_params(axis="y", colors="red")
+    ax.tick_params(axis="x", colors="green")
+    # ax.set_ylim(0,1)
+    # ax.set_xlim(0.5, 1.1)
+
+    ax.set_xlabel("model time (half-days)")
+    ax.set_xlim(0, x.max())
+    # x-axis: an integer date, so no date formatting needed -- just
+    # thin the ticks out to roughly one every 10 years
+    # ax_k.set_xticks(date[::10])
+
+    ax.legend(loc="upper right")
+    ax.grid(True, alpha=0.3)
+
+    fname = f"./varstimeline{cell_size}.png"
+    print(f"****  Printing png file: {fname}")
+    fig.savefig(
+        fname,
+        dpi=150,
+        bbox_inches="tight",
+        facecolor="white"
+    )
+    plt.close(fig)
+    return
 
 def main():
     print(f'starting...')
@@ -254,11 +307,19 @@ def main():
     print('Reading', zDfil)
     #    zDfil='MK_Hs' + resolution.strip() + '.dat'
     print(f'filename with resolution =', zDfil)
-    uDfil='uwnd.dat'
-    vDfil='vwnd.dat'
+    csvfilname = latest_file('model_diag', resolution, type="csv")
+    df_vars = pd.read_csv(csvfilname)
+    n_steps = len(df_vars)                      # one row per step = number of binary steps to read
+    # np.arange(n) gives 0, 1, 2, ... n-1: one number per row, increasing from 0
+    # df_vars['step_idx'] = np.arange(n_steps)
 
-    # no time steps, single variable...
-    # ntime=20
+    # 2. Pre-make one empty array per new column.
+    # np.full(n, np.nan) makes n slots, all "not a number" to start with. If the
+    # run stops early (a blow-up, say), the unfilled slots stay NaN instead of
+    # looking like real zeros.
+    windspeed = np.full(n_steps, np.nan)
+    geoheight = np.full(n_steps, np.nan)
+
     grid_cell_size=int(resolution)      # could also be 500, 250
     nlon=int(6000/grid_cell_size)+1     # +1 includes both edges
     nlat=int(2000/grid_cell_size)+1     # +1 includes both edges
@@ -276,6 +337,7 @@ def main():
     ds_huv_bin = open(dirin+huv_fil, 'rb')
     # using getsize function os.path module
 
+    # ptovrdd topo file
     file_size = os.path.getsize(dirin+zDfil)
     print("File Size is :", file_size, "bytes")
     # for t in range(ntime):
@@ -288,53 +350,57 @@ def main():
     file_size = os.path.getsize(dirin+huv_fil)
     print("HUV file size: ", file_size, " bytes")
     """
-    tmp2 = ds_huv_bin.read(recl*6)
-    tmp3 = array('f', tmp2)
-    huv_bin[:,:] = np.reshape(tmp3, (nlat, nlon))   """
-
-    """
     Fortran stores arrays column-major, so in n_zero(i_nlon, i_nlat, 6) 
     the first index (lon) varies fastest in the file, then lat, then the variable. 
     Written with rec=n, one record holds all 6 layers back to back: 
     the full lon x lat grid for variable 1, then variable 2, and so on. """
 
-    nvar = 3            # normally 3 for data, 5 including step num and resolution
-    raw = ds_huv_bin.read(recl * nvar)    # recl = nlon*nlat*4 bytes (one layer)
-    all_vars = np.frombuffer(raw, dtype=np.float32).reshape(nvar, nlat, nlon)
-    # all_vars[k, j, i] == n_zero(i+1, j+1, k+1) in Fortran
-    U = all_vars[0]     # 0-based
-    V = all_vars[1]
-    H = all_vars[2]
-    # conversion factor: 1 m/s = 1.943844 knots
-    MS_TO_KT = 1.943844
+    # read gridded model data for each timestep
+    plot_steps = n_steps//10
 
-    # Multiplying an ndarray by a number multiplies every element,
-    # so U_kt and V_kt are new (5,13) arrays; the originals are unchanged
-    U_kt = U * MS_TO_KT
-    V_kt = V * MS_TO_KT
-    #step_num = int(all_vars[3,0,0])
-    grid_fig = plot_grid(z_bin, H, U_kt, V_kt, grid_cell_size, 'First', "Mel Kent")
-    #in_resolution = int(all_vars[4,0,0])
-    #print("stepnum and resolution from file: ", step_num, in_resolution)
-
-    for i in range(1, 10) :
-        nextraw = ds_huv_bin.read(recl * nvar)    # recl = nlon*nlat*4 bytes (one layer)
+    for i in range(0, (n_steps-1)) :
+        nextraw = ds_huv_bin.read(recl * 3)    # recl = nlon*nlat*4 bytes (one layer)
+        # 3 layers per timestep
         print("print loop counter for reading UV bin file: ", i)
 
-        last_all_vars = np.frombuffer(nextraw, dtype=np.float32).reshape(nvar, nlat, nlon)
-        U2 = last_all_vars[0]
-        V2 = last_all_vars[1]
-        H2 = last_all_vars[2]
+        last_all_vars = np.frombuffer(nextraw, dtype=np.float32).reshape(3, nlat, nlon)
+        U = last_all_vars[0]
+        V = last_all_vars[1]
+        H = last_all_vars[2]
+
+        wind_speed = np.hypot(U,V)        # speed in every cell (m/s), as before
+        # average over all cells in the grid
+        mean_knots = wind_speed.mean() * 1.943844   # same thing in knots
+        geopot_height = H.mean() * 9.81            # need to verify correctness for this
+        # conversion factor: 1 m/s = 1.943844 knots
+        MS_TO_KT = 1.943844
+        windspeed[i] = mean_knots       # timeseries plot of avg windspeed in knots
+        geoheight[i] = geopot_height    # and geo pot height
 
         # Multiplying an ndarray by a number multiplies every element,
         # so U_kt and V_kt are new (5,13) arrays; the originals are unchanged
-        U2_kt = U2 * MS_TO_KT
-        V2_kt = V2 * MS_TO_KT
+        U_kt = U * MS_TO_KT
+        V_kt = V * MS_TO_KT
         # print("final step num: ", last_all_vars[4,0,0])
 
         # need to calculate depth deviation to use for H.... should be col_h (water column)
         # H0 is 5km.  and h is topo surface
-        grid_fig = plot_grid(z_bin, H2, U2_kt, V2_kt, grid_cell_size, f'step {i}', "Mel Kent")
+
+        if (i % plot_steps) == 0:        # only plotting selected steps
+            this_step = df_vars.at[i, "stepnum"]
+            this_time = df_vars.at[i, "elapsed_sec"]
+            plot_grid(z_bin, H, U_kt, V_kt, grid_cell_size,
+                    f'actual step {this_step} at {this_time} seconds elapsed',
+                      f"step{i}_plot")
+            print(f"plotting for step {i} at actual step {this_step} and time {this_time}")
+
+    extra = pd.DataFrame({ 'windspeed': windspeed,
+                          'geoheight': geoheight})
+    # df_vars = df_vars.merge(extra, on='stepnum', how='left')       # match rows by stepnum, keep every CSV row
+    df_vars = df_vars.join(extra)
+    plot_vars(df_vars,grid_cell_size)
+
+    # now call timeseries plot and be done
 
     # topo_fig = plot_topo(z_bin, grid_cell_size)
     # section_fig = plot_section(z_bin, grid_cell_size)

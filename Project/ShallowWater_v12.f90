@@ -33,12 +33,15 @@ program ShallowWater_v11
     integer :: i_recl, i_recl_steps      ! record length for write
     ! idata is an array for the bottom surface topography
     ! n_zero, n_one, n_two, and n_steps are arrays for timesteps
-    real*4, dimension(:, :, :), allocatable :: idata    ! bottom surface topo
-    real*4, dimension(:, :, :), allocatable :: n_zero, n_one, n_two, n_steps
+    real, dimension(:, :, :), allocatable :: idata    ! bottom surface topo
+    real, dimension(:, :, :), allocatable :: n_zero, n_one, n_two, n_steps
     real :: r_uwind, r_vwind, r_h, r_f      ! variables used by model
     real :: r_utend, r_vtend, r_htend    ! diagnostic variables for time steps
     integer :: i_deltat, i_stepnum, i_max_steps          ! values for time steps
     integer :: write_counter = 0
+
+    real :: r_vorticity = 5     ! dummy value for testing
+    real :: r_kenergy = 8       ! dummy value for testing
 
     !    mel - variable for u_tend
     real :: dx, dy
@@ -53,21 +56,28 @@ program ShallowWater_v11
                 ! note that not all 6 columns need to be written
                 ! columns to be written are selected during the write process
     logical :: b_runsteps = .true.      ! controls whether steps files are wrtten
+
     character(len=50) :: outfile    ! used for file name in open statements
+    character(len=50) :: csv_file_name    ! file name for CSV file
 
 
     character(len=8)   :: date_str   ! will hold yyyymmdd
     character(len=10)  :: time_str   ! will hold hhmmss.sss
     character(len=100) :: filename
-    character(len=2) :: software_version = 'V7'
+    character(len=2) :: software_version = 'V12'
 
     ! *****  end of variable definitions
 
     ! ******  variable initialization follows
-    a_resolution(1:3) =  (/ 500, 250, 125 /)
-    a_timestep_sec(1:3) = (/ 10*60 , 2*60, 2*60/)  ! from Arakawa
+    a_resolution(1:3) =  (/ 0, 0, 0 /)
+    a_timestep_sec(1:3) = (/ 0 , 0, 0/)  ! from Arakawa
     !   changed 250 from 5*60 to test.  changing 125 from 25*60 also
     i_max_steps = 5000
+
+    call get_parameters(a_resolution(1), a_timestep_sec(1), i_max_steps)
+
+    print*, "input parms (res, step, max): ",   &
+            a_resolution(1), a_timestep_sec(1), i_max_steps
 
     !****
     ! this outerloop wraps around the inner steps.  it uses a do loop
@@ -77,7 +87,7 @@ program ShallowWater_v11
     ! written out to a file for debugging and plotting
     ! PART 2 builds arrays for timesteps 1, 2 3
     !********
-    outerdo: do i_outer = 3, 3 ! outer loop... one loop per resolution
+    outerdo: do i_outer = 1, 1 ! outer loop... one loop per resolution
         i_nlon = (i_Lx/a_resolution(i_outer))+1
         i_nlat = (i_Ly/a_resolution(i_outer))+1
         ! Note that arrays are for cell edges, not centers, hence +1
@@ -115,6 +125,17 @@ program ShallowWater_v11
         open(10,file=filename,form='unformatted',action='write', &
                 access='direct',recl=i_recl)
         print*, "filename for idata topodata: ", filename, i_recld
+
+        ! Build the file name. Including the resolution keeps the three runs from overwriting each other.
+        write(csv_file_name, '(A, I0, 5A)') './model_diag_', a_resolution(i_outer),  &
+                '_', date_str(5:8), '_', time_str(1:4), '.csv'
+
+        ! status='replace' = create the file, or wipe it if it already exists
+        ! action='write'   = we will only write to it
+        open(unit=14, file=trim(csv_file_name), status='replace', action='write')
+
+        ! Header line: '(A)' writes the text exactly as given
+        write(14, '(A)') 'stepnum,elapsed_sec,vorticity,kenergy'    ! header row
         ! recl is record length.  intel fortran has recl unit = 4-byte words
         ! for gfortran it is bytes....
         ! so i_nlon*inlat is right for intel.  i_nlon*i_nlat*4 for gfortran
@@ -290,6 +311,11 @@ program ShallowWater_v11
             n = n + 1
             write(12,rec=n)n_zero(:,:,col_h)
             print*, "output file ", filename, "written for timestep 0"
+            ! write CSV record
+            i_elapsed = i_stepnum * i_deltat
+            write(14, '(I0, ",", I0, ",", ES14.6, ",", ES14.6)') &
+                    i_stepnum, i_elapsed, r_vorticity, r_kenergy
+            print*, "csv values: ", i_stepnum, i_elapsed, r_vorticity, r_kenergy
         end if
 
 
@@ -396,6 +422,11 @@ program ShallowWater_v11
             n = n + 1
             write(12,rec=n)n_one(:,:,col_h)
             print*, "output file ", filename, "written for timestep 1"
+            ! calculate time elapsed adnd write csv record
+            i_elapsed = i_stepnum * i_deltat
+            write(14, '(I0, ",", I0, ",", ES14.6, ",", ES14.6)') &
+                    i_stepnum, i_elapsed, r_vorticity, r_kenergy
+            print*, "csv values: ", i_stepnum, i_elapsed, r_vorticity, r_kenergy
         end if
         ! ****************************************
         ! DEBUGGING stuff - remove when working
@@ -519,6 +550,11 @@ program ShallowWater_v11
             n = n + 1
             write(12,rec=n)n_two(:,:,col_h)
             print*, "output file ", filename, "written for timestep 2"
+            ! write CSV record
+            i_elapsed = i_stepnum * i_deltat
+            write(14, '(I0, ",", I0, ",", ES14.6, ",", ES14.6)') &
+                    i_stepnum, i_elapsed, r_vorticity, r_kenergy
+            print*, "csv values: ", i_stepnum, i_elapsed, r_vorticity, r_kenergy
         end if
 
         ! notes on multiple variables in one array:
@@ -642,6 +678,17 @@ program ShallowWater_v11
                 write(12,rec=n)n_steps(:,:,col_h)
                 print*, "output file ", filename, "written for timestep ", i_stepnum
                 write_counter = write_counter + 1
+                ! now write the CSV record
+                ! I0  = integer using as few characters as needed (no padding spaces)
+                ! ES14.6 = real in scientific notation (like 1.234560E-05), which is safe for very small values
+                ! "," between items are literal commas
+                i_elapsed = i_stepnum * i_deltat
+                write(14, '(I0, ",", I0, ",", ES14.6, ",", ES14.6)') &
+                        i_stepnum, i_elapsed, r_vorticity, r_kenergy
+                print*, "csv values: ", i_stepnum, i_elapsed, r_vorticity, r_kenergy
+                ! flush forces the data onto disk now. Without it, Fortran holds lines in a
+                ! buffer, and a run that crashes or blows up can lose the last ones.
+                flush(14)
             end if
 
             ! COPY EACH ARRAY BACK ONE STEP
@@ -653,11 +700,12 @@ program ShallowWater_v11
 
         ! END OF DO LOOP
         print *
-        print *, "NO DO LOOP YET - STOPPING NOW"
+        print *, "ALL STEPS PROCESSED - STOPPING NOW"
         print *, "Write counter = ", write_counter
 
         ! ******* WRAP UP
-        close(12)
+        close(12)   ! data file
+        close(14)   ! CSV file
         deallocate(n_zero, n_one, n_two, n_steps, idata)
         print*, " **** finished outer loop for iouter: ", i_outer
     end do outerdo         ! outer do loop
@@ -665,6 +713,71 @@ program ShallowWater_v11
 !    end program ShallowWater_v4
 
 contains
+
+SUBROUTINE get_parameters(i_res, i_timestep, i_totalsteps)
+    ! this routine asks user to input resolution and timestep
+    implicit none
+    integer, intent(out) :: i_res, i_timestep, i_totalsteps
+    integer ios
+
+    do                                     ! a "do" with no counter loops forever until we exit
+        write(*, '(A)') "resolution is typically 125, 250 or 500, "
+        write(*, '(A)', advance='no') 'Enter resolution (100-600): '
+        read(*, *, iostat=ios) i_res       ! ios = 0 means the read worked
+
+        if (ios < 0) then                  ! negative = end of input (e.g. input was redirected from a file)
+            print *, 'No more input; stopping.'
+            stop                           ! without this, the loop would repeat forever
+        end if
+
+        if (ios == 0) then                 ! it was a valid integer; now check the range
+            if (i_res >= 100 .and. i_res <= 600) exit    ! good value: leave the loop
+            print *, 'Value must be between 100 and 600.'
+        else                               ! positive = the text wasn't a valid integer
+            print *, 'That was not a valid integer.'
+        end if
+    end do
+
+    do                                     ! a "do" with no counter loops forever until we exit
+        write(*, '(A)') "arakawa timesteps are 10 min (500km), 5 min (250km) and 25 min 125km)"
+        write(*, '(A)') "however these timesteps may cause the model to blow up."
+        write(*, '(A)') " timesteps of 600, 120 and 120 are recommended"
+        write(*, '(A)', advance='no') 'Enter resolution (100-600): '
+        read(*, *, iostat=ios) i_timestep       ! ios = 0 means the read worked
+
+        if (ios < 0) then                  ! negative = end of input (e.g. input was redirected from a file)
+            print *, 'No more input; stopping.'
+            stop                           ! without this, the loop would repeat forever
+        end if
+
+        if (ios == 0) then                 ! it was a valid integer; now check the range
+            if (i_res >= 100 .and. i_res <= 600) exit    ! good value: leave the loop
+            print *, 'Value must be between 100 and 600.'
+        else                               ! positive = the text wasn't a valid integer
+            print *, 'That was not a valid integer.'
+        end if
+    end do
+
+    do                                     ! a "do" with no counter loops forever until we exit
+        write(*, '(A)') "enter total number of steps to run"
+        write(*, '(A)') "5000 steps is normally used"
+        write(*, '(A)', advance='no') 'Enter resolution (100-10000): '
+        read(*, *, iostat=ios) i_totalsteps       ! ios = 0 means the read worked
+
+        if (ios < 0) then                  ! negative = end of input (e.g. input was redirected from a file)
+            print *, 'No more input; stopping.'
+            stop                           ! without this, the loop would repeat forever
+        end if
+
+        if (ios == 0) then                 ! it was a valid integer; now check the range
+            if (i_res >= 10 .and. i_res <= 11000) exit    ! good value: leave the loop
+            print *, 'Value must be between 10 and 11000.'
+        else                               ! positive = the text wasn't a valid integer
+            print *, 'That was not a valid integer.'
+        end if
+    end do
+END SUBROUTINE get_parameters
+
 
 SUBROUTINE calc_Hs(long, n, i_mtnstart, i_mtnend, r_Hs)
     implicit none
