@@ -231,27 +231,44 @@ def latest_file(prefix, resolution, type="dat"):
 
 def plot_vars(vars_df, cell_size):
     fig, ax = plt.subplots(figsize=(14, 6), dpi=150)
+    last_step_secs = vars_df["elapsed_sec"].iloc[-1]
     ax.clear()
     #fig.subplots_adjust(right=0.80)  # leave room for the 3rd axis
     ax.set_title("CLIM470 project - vars over timesteps",
-                 fontsize=12, fontweight="bold", pad=24)
-    ax.text(0.5, 1.02, "Gary Greenwood (CLIM470)", transform=ax.transAxes,
-            ha="center", va="bottom", fontsize=10, color="gray")
+                 fontsize=12, fontweight="bold", pad=22)
+
+    ax.text(0.5, 1.02, "data by Mel, Nate & Lorenzo, plotting by Gary",
+        transform=ax.transAxes, ha="center", va="bottom", fontsize=10, color="gray")
+    """ax.text(0.5, -0.25, f"{str(cell_size)}-km resolution -- "
+                   f"step variables across steps 0 - {last_step_secs}\n"
+                   f"avg windspeed (windbarbs) and kinetic energy, across the domain per step"
+                   f"\navg geopotential height and max vorticity without edge cells",
+        transform=ax.transAxes, ha="center", va="top", fontsize=9, color="black")  """
+
+    # Put the text 8 points below the bottom-center of the x-axis label.
+    # xy=(0.5, 0) is the bottom-center of the label's box; xytext=(0, -8) pushes it down 8 points.
+    ax.annotate(f"{str(cell_size)}-km resolution -- "
+                f"step variables across steps 0 - {last_step_secs}\n"
+                f"avg windspeed (windbarbs) and kinetic energy, across the domain per step,"
+                f"\navg geopotential height, and max vorticity without edge cells",
+                xy=(0.5, 0), xycoords=ax.xaxis.label,
+                xytext=(0, -8), textcoords="offset points",
+                ha="center", va="top", fontsize=9, color="black")
 
     # *** add text box to bottom of page
-    fig.subplots_adjust(bottom=0.18)     # plot area now starts 18% up from the bottom
-    fig.text(0.5, 0.03, "TBD",
-             ha="center", va="bottom", fontsize=12, color="gray")
+    #fig.subplots_adjust(bottom=0.18)     # plot area now starts 18% up from the bottom
+    #fig.text(0.5, 0.03, "TBD",
+    #         ha="center", va="bottom", fontsize=12, color="gray")
 
     x = vars_df["elapsed_sec"] / 43200.0    # will use half days as x
     #ax_co2 = ax_k.twinx()
     # axes.plot parms: [x], y, [fmt], data=None, **kwargs)
-    ax.plot(x, vars_df["vorticity"],
-            color="red", linewidth=2, label="vorticity")
-    ax.plot(x, vars_df["kenergy"],
-        color="blue", linewidth=2, label="kinetic energy")
+    ax.plot(x, vars_df["zeta_max"]*1e6 ,
+            color="red", linewidth=2, label="vorticity - scaled by (10^-6 1/s)")
+    ax.plot(x, vars_df["kinergy"],
+        color="blue", linewidth=2, label="kinetic energy per unit mass- m2/s2 ")
     ax.plot(x, vars_df["windspeed"],
-            color="green", linewidth=2, label="average windspeed")
+            color="green", linewidth=2, label="average windspeed - knots")
 
     # twinx() makes a second y-axis on the right that shares the same x-axis
     ax2 = ax.twinx()
@@ -319,6 +336,8 @@ def main():
     # looking like real zeros.
     windspeed = np.full(n_steps, np.nan)
     geoheight = np.full(n_steps, np.nan)
+    kinergy = np.full(n_steps, np.nan)       # mean kinetic energy for each timestep
+    zeta_max = np.full(n_steps, np.nan)
 
     grid_cell_size=int(resolution)      # could also be 500, 250
     nlon=int(6000/grid_cell_size)+1     # +1 includes both edges
@@ -377,6 +396,25 @@ def main():
         windspeed[i] = mean_knots       # timeseries plot of avg windspeed in knots
         geoheight[i] = geopot_height    # and geo pot height
 
+        # u, v: 2-D arrays in m/s, as before
+        ke = 0.5 * (U**2 + V**2)         # calculate kinetic energy per cell from u and v
+        kinergy[i] = ke.mean()          # mean ke across all cells for the domain
+
+        # now calculate vorticity, from U and V
+        # u, v: 2-D arrays (rows = y, columns = x) in m/s
+        # d: grid spacing in METERS (grid_cell_size is in km, so multiply by 1000)
+        d = grid_cell_size * 1000.0
+
+        dvdx = np.gradient(V, d, axis=1)    # change in v from column to column (along x)
+        dudy = np.gradient(U, d, axis=0)    # change in u from row to row (along y)
+
+        zeta = dvdx - dudy                  # relative vorticity in 1/s (typically around 1e-5)
+        zeta_max_noabs = zeta.max()                # largest positive (counterclockwise) value
+        zeta_max[i] = np.abs(zeta[1:-1, 1:-1]).max()    # leave out the outer row/column on every side
+        # largest magnitude, either sign (usually what "max vorticity" means)
+        # we are not using the absolute value of zeta.
+        # zeta_max is largest value across the domain
+
         # Multiplying an ndarray by a number multiplies every element,
         # so U_kt and V_kt are new (5,13) arrays; the originals are unchanged
         U_kt = U * MS_TO_KT
@@ -394,8 +432,17 @@ def main():
                       f"step{i}_plot")
             print(f"plotting for step {i} at actual step {this_step} and time {this_time}")
 
+    # 1. Where is the maximum? (row, column) of the largest |zeta|
+    row, col = np.unravel_index(np.abs(zeta).argmax(), zeta.shape)
+    print(row, col, zeta[row, col])      # row 0 or the last row, or column 0 or the last column, means an edge effect
+
+    # 2. The maximum without the edge cells
+    print(np.abs(zeta[1:-1, 1:-1]).max())
+
     extra = pd.DataFrame({ 'windspeed': windspeed,
-                          'geoheight': geoheight})
+                          'geoheight': geoheight,
+                         'kinergy': kinergy,
+                         'zeta_max': zeta_max})
     # df_vars = df_vars.merge(extra, on='stepnum', how='left')       # match rows by stepnum, keep every CSV row
     df_vars = df_vars.join(extra)
     plot_vars(df_vars,grid_cell_size)
